@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finger Fruit Slicer</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#111; color:#fff; font-family:system-ui,sans-serif; }
+  canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+             gap:14px; padding:24px; text-align:center; background:rgba(0,0,0,.65); }
+  #overlay.hidden { display:none; }
+  h1 { margin:0; font-size:clamp(28px,6vw,48px); }
+  p { margin:0; max-width:460px; line-height:1.5; }
+  button { font:600 20px system-ui,sans-serif; padding:16px 34px; border:0; border-radius:999px; background:#2ecc71; color:#06210f; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #status { color:#ffd166; min-height:1.5em; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<video id="video" playsinline muted style="display:none"></video>
+
+<div id="overlay">
+  <h1 id="title">🍉 Finger Fruit Slicer</h1>
+  <p id="info">Swipe your <b>index finger</b> through falling fruit. Don't touch the 💣 bombs. You have 3 lives.</p>
+  <button id="startBtn">📷 Start Camera</button>
+  <p id="status"></p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d'), video = $('video');
+const FRUITS = [['🍉','#ff4d6d'],['🍎','#e63946'],['🍊','#ff9f1c'],['🍋','#ffe066'],['🥝','#90be6d'],['🍓','#ff5d8f'],['🍑','#ffb085']];
+
+let W = 0, H = 0, hands, cameraReady = false;
+let state = 'idle';                 // idle | playing | over
+let score, lives, items, halves, drops, popups, spawnIn, elapsed, countdown, flash = 0;
+let best = 0;
+try { best = +localStorage.getItem('slicerBest') || 0; } catch (e) {}
+
+let finger = null, prevFinger = null, lastSeen = 0, trail = [], combo = 0, comboUntil = 0;
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+// Where the video is drawn (fills the screen, keeps aspect ratio)
+function videoRect() {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const s = Math.max(W / vw, H / vh);
+  return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s };
+}
+
+// ---------- Camera and hand tracking ----------
+async function startCamera() {
+  const btn = $('startBtn'), status = $('status');
+  btn.disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error('Camera access needs https://, http://localhost, or a desktop browser that allows local files.');
+    if (typeof Hands === 'undefined')
+      throw new Error('MediaPipe did not load. Check your internet connection and reload.');
+
+    status.textContent = 'Allow camera access…';
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
+    });
+    await video.play();
+
+    status.textContent = 'Loading hand tracking (a few seconds)…';
+    hands = new Hands({ locateFile: f => CDN + f });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+    hands.onResults(onResults);
+    await hands.initialize();
+    await hands.send({ image: video });   // warm up
+
+    cameraReady = true;
+    status.textContent = '';
+    trackLoop();
+    newGame();
+  } catch (err) {
+    console.error(err);
+    video.srcObject?.getTracks().forEach(t => t.stop());
+    const messages = {
+      NotAllowedError: 'Camera permission was blocked. Allow it in your browser settings, then try again.',
+      NotFoundError: 'No camera was found.',
+      NotReadableError: 'The camera is being used by another app. Close it and try again.'
+    };
+    status.textContent = messages[err.name] || err.message || String(err);
+    btn.disabled = false;
+  }
+}
+
+let lastVideoTime = -1;
+async function trackLoop() {
+  if (video.currentTime !== lastVideoTime && video.readyState >= 2) {
+    lastVideoTime = video.currentTime;
+    try { await hands.send({ image: video }); } catch (e) { console.error(e); }
+  }
+  requestAnimationFrame(trackLoop);
+}
+
+function onResults(res) {
+  const lm = res.multiHandLandmarks?.[0];
+  if (!lm) { finger = prevFinger = null; return; }
+  const r = videoRect(), tip = lm[8];             // 8 = index fingertip
+  const raw = { x: r.x + (1 - tip.x) * r.w, y: r.y + tip.y * r.h };  // mirrored
+  const now = performance.now();
+  // light smoothing to reduce jitter without adding much lag
+  const p = finger ? { x: finger.x + (raw.x - finger.x) * 0.7, y: finger.y + (raw.y - finger.y) * 0.7 } : raw;
+  p.t = now;
+  prevFinger = finger;
+  finger = p;
+  lastSeen = now;
+  trail.push(p);
+  if (prevFinger) checkHits(prevFinger, p);
+}
+
+// ---------- Game logic ----------
+function newGame() {
+  score = 0; lives = 3; items = []; halves = []; drops = []; popups = [];
+  spawnIn = 0; elapsed = 0; countdown = 3; combo = 0;
+  state = 'playing';
+  $('overlay').classList.add('hidden');
+}
+
+function endGame() {
+  state = 'over';
+  if (score > best) { best = score; try { localStorage.setItem('slicerBest', best); } catch (e) {} }
+  $('title').textContent = 'Game Over';
+  $('info').textContent = `Score: ${score}  •  Best: ${best}`;
+  $('startBtn').textContent = '🔁 Play Again';
+  $('startBtn').disabled = true;
+  setTimeout(() => $('startBtn').disabled = false, 800);
+  $('overlay').classList.remove('hidden');
+}
+
+function spawn() {
+  const r = Math.max(30, Math.min(W, H) * 0.065);
+  const bomb = elapsed > 4 && Math.random() < Math.min(0.12 + elapsed * 0.002, 0.25);
+  const [emoji, color] = bomb ? ['💣', '#888'] : FRUITS[Math.random() * FRUITS.length | 0];
+  const x = r + Math.random() * (W - 2 * r);
+  items.push({
+    x, y: -r, r, emoji, color, bomb,
+    vx: (W / 2 - x) * 0.12 * Math.random(),
+    vy: H * (0.18 + Math.random() * 0.1 + Math.min(elapsed * 0.003, 0.25)),
+    a: 0, spin: (Math.random() - 0.5) * 3
+  });
+}
+
+// Shortest distance from point c to the segment a-b
+function segDist(a, b, c) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(a.x + dx * t - c.x, a.y + dy * t - c.y);
+}
+
+function checkHits(a, b) {
+  if (state !== 'playing' || countdown > 0) return;
+  const dt = (b.t - a.t) / 1000;
+  const speed = Math.hypot(b.x - a.x, b.y - a.y) / (dt || 1);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  for (let i = items.length - 1; i >= 0; i--) {
+    const f = items[i];
+    if (segDist(a, b, f) > f.r * (f.bomb ? 0.75 : 1.05)) continue;
+    if (f.bomb) {                       // any touch sets off a bomb
+      items.splice(i, 1);
+      burst(f, '#ffae00', 45);
+      flash = 1; lives--; combo = 0;
+      popups.push({ x: f.x, y: f.y, text: 'BOOM!', life: 1 });
+      if (lives <= 0) return endGame();
+    } else if (speed > Math.min(W, H) * 0.35) {   // must swipe, not just hover
+      items.splice(i, 1);
+      const now = performance.now();
+      combo = now < comboUntil ? combo + 1 : 1;
+      comboUntil = now + 450;
+      const pts = combo > 1 ? combo : 1;
+      score += pts;
+      popups.push({ x: f.x, y: f.y, text: combo > 1 ? `Combo x${combo}  +${pts}` : '+1', life: 1 });
+      burst(f, f.color, 18);
+      for (const side of [-1, 1]) halves.push({
+        ...f, side, cut: angle,
+        vx: f.vx - Math.sin(angle) * side * 140,
+        vy: Math.cos(angle) * side * 140 - 100,
+        spin: side * 3, a: 0
+      });
+    }
+  }
+}
+
+function burst(f, color, n) {
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * Math.PI * 2, v = 80 + Math.random() * 320;
+    drops.push({ x: f.x, y: f.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, r: 2 + Math.random() * 5, color, life: 1 });
+  }
+}
+
+function update(dt, now) {
+  const handVisible = now - lastSeen < 500;
+  if (state === 'playing' && handVisible) {       // pauses when your hand is gone
+    if (countdown > 0) countdown -= dt;
+    else {
+      elapsed += dt;
+      if ((spawnIn -= dt) <= 0) {
+        spawn();
+        spawnIn = Math.max(0.5, 1.3 - elapsed * 0.012) * (0.7 + Math.random() * 0.6);
+      }
+      for (let i = items.length - 1; i >= 0; i--) {
+        const f = items[i];
+        f.x += f.vx * dt; f.y += f.vy * dt; f.vy += H * 0.05 * dt; f.a += f.spin * dt;
+        if (f.y - f.r > H) {
+          items.splice(i, 1);
+          if (!f.bomb && --lives <= 0) { endGame(); break; }
+        }
+      }
+    }
+  }
+  for (const p of [...halves, ...drops]) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt;
+    if (p.spin) p.a += p.spin * dt;
+  }
+  halves = (halves || []).filter(h => h.y < H + 100);
+  for (const d of drops || []) d.life -= dt * 1.4;
+  for (const p of popups || []) { p.life -= dt; p.y -= 50 * dt; }
+  drops = (drops || []).filter(d => d.life > 0);
+  popups = (popups || []).filter(p => p.life > 0);
+  trail = trail.filter(p => now - p.t < 180);
+  flash = Math.max(0, flash - dt * 2.5);
+}
+
+// ---------- Drawing ----------
+function emoji(e, r) {
+  ctx.fillStyle = '#fff';
+  ctx.font = `${r * 1.8}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(e, 0, r * 0.1);
+}
+
+function label(text, x, y, size, color = '#fff', align = 'center') {
+  ctx.font = `800 ${size}px system-ui,sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineWidth = size / 6; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+
+function draw(now) {
+  ctx.clearRect(0, 0, W, H);
+  if (cameraReady) {
+    const r = videoRect();
+    ctx.save();
+    ctx.translate(W, 0); ctx.scale(-1, 1);          // mirror the feed
+    ctx.drawImage(video, W - r.x - r.w, r.y, r.w, r.h);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(0, 0, W, H);
+  }
+  if (state === 'idle') return;
+
+  for (const f of items) {
+    ctx.save(); ctx.translate(f.x, f.y);
+    if (f.bomb) { ctx.fillStyle = 'rgba(255,0,0,.35)'; ctx.beginPath(); ctx.arc(0, 0, f.r * 1.15, 0, 7); ctx.fill(); }
+    ctx.rotate(f.a); emoji(f.emoji, f.r); ctx.restore();
+  }
+  for (const h of halves) {
+    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.cut + h.a);
+    ctx.beginPath(); ctx.rect(-h.r * 2, h.side < 0 ? -h.r * 2 : 0, h.r * 4, h.r * 2); ctx.clip();
+    ctx.rotate(-h.cut); emoji(h.emoji, h.r); ctx.restore();
+  }
+  for (const d of drops) {
+    ctx.globalAlpha = Math.max(0, d.life); ctx.fillStyle = d.color;
+    ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // blade trail and fingertip
+  ctx.lineCap = 'round';
+  for (let i = 1; i < trail.length; i++) {
+    ctx.strokeStyle = `rgba(150,240,255,${i / trail.length})`;
+    ctx.lineWidth = 2 + 12 * i / trail.length;
+    ctx.beginPath(); ctx.moveTo(trail[i - 1].x, trail[i - 1].y); ctx.lineTo(trail[i].x, trail[i].y); ctx.stroke();
+  }
+  if (finger) {
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(finger.x, finger.y, 10, 0, 7); ctx.fill(); ctx.stroke();
+  }
+
+  for (const p of popups) label(p.text, p.x, p.y, 28, '#ffe066');
+  label(`Score ${score}`, 16, 32, 28, '#fff', 'left');
+  label('❤️'.repeat(Math.max(lives, 0)), W - 16, 32, 26, '#ff4d6d', 'right');
+  label(`Best ${best}`, 16, 66, 18, '#ccc', 'left');
+
+  if (state === 'playing') {
+    if (now - lastSeen >= 500) label('✋ Show your hand to the camera', W / 2, H / 2, Math.min(28, W / 18));
+    else if (countdown > 0) label(Math.ceil(countdown), W / 2, H / 2, 96);
+  }
+  if (flash > 0) { ctx.fillStyle = `rgba(255,60,0,${flash * 0.5})`; ctx.fillRect(0, 0, W, H); }
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  if (state !== 'idle') update(dt, now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+$('startBtn').addEventListener('click', () => cameraReady ? newGame() : startCamera());
+</script>
+</body>
+</html>
