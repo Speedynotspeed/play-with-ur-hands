@@ -3,318 +3,580 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Finger Fruit Slicer</title>
+<title>Sunset Glider</title>
 <style>
-  html, body { margin:0; height:100%; overflow:hidden; background:#111; color:#fff; font-family:system-ui,sans-serif; }
-  canvas { display:block; width:100%; height:100%; touch-action:none; }
-  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
-             gap:14px; padding:24px; text-align:center; background:rgba(0,0,0,.65); }
-  #overlay.hidden { display:none; }
-  h1 { margin:0; font-size:clamp(28px,6vw,48px); }
-  p { margin:0; max-width:460px; line-height:1.5; }
-  button { font:600 20px system-ui,sans-serif; padding:16px 34px; border:0; border-radius:999px; background:#2ecc71; color:#06210f; cursor:pointer; }
-  button:disabled { opacity:.5; cursor:wait; }
-  #status { color:#ffd166; min-height:1.5em; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#2b2350; color:#fff; font:300 15px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif; }
+  #sky { display:block; width:100%; height:100%; }
+  .glass { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.3); border-radius:18px;
+           backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); box-shadow:0 8px 32px rgba(40,10,60,.22); }
+  .hidden { display:none !important; }
+  small { display:block; font-size:10px; letter-spacing:.22em; text-transform:uppercase; opacity:.75; }
+  button { font:inherit; font-weight:500; color:#fff; cursor:pointer; border:1px solid rgba(255,255,255,.4); background:rgba(255,255,255,.14); border-radius:999px; padding:11px 22px; transition:.2s; }
+  button:hover { background:rgba(255,255,255,.28); transform:translateY(-1px); }
+  button.primary { background:#fff; color:#6a2c63; border-color:#fff; }
+  button.on { background:rgba(255,255,255,.42); }
+
+  #scoreBox { position:fixed; top:14px; left:14px; padding:10px 20px; min-width:140px; }
+  #score { font-size:36px; font-weight:200; line-height:1.15; font-variant-numeric:tabular-nums; }
+  #sub { font-size:12px; opacity:.85; }
+  #integrity { height:5px; margin-top:7px; border-radius:5px; background:rgba(255,255,255,.2); overflow:hidden; }
+  #integrity i { display:block; height:100%; background:linear-gradient(90deg,#ff8a80,#ffe29a); transition:width .3s; }
+  #speedBox { position:fixed; top:14px; left:50%; transform:translateX(-50%); padding:9px 22px; text-align:center; min-width:150px; }
+  #mode { font-size:18px; font-weight:400; }
+  #meter { height:4px; margin-top:5px; border-radius:4px; background:rgba(255,255,255,.2); }
+  #meter i { display:block; height:100%; border-radius:4px; background:#fff; width:0; }
+  #controls { position:fixed; top:14px; right:14px; display:flex; gap:8px; }
+  #controls button { width:44px; height:44px; padding:0; backdrop-filter:blur(14px); }
+
+  .screen { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(35,18,60,.3); z-index:5; }
+  .card { width:min(470px,100%); max-height:100%; overflow:auto; padding:30px; text-align:center; border-radius:28px; }
+  h1 { margin:0; font-weight:200; font-size:clamp(30px,8vw,44px); letter-spacing:.14em; text-transform:uppercase; }
+  .card p { margin:12px 0; }
+  .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:14px; }
+  .spinner { width:46px; height:46px; margin:0 auto 16px; border-radius:50%; border:2px solid rgba(255,255,255,.25); border-top-color:#fff; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #error { color:#ffe29a; }
+
+  #cam { position:fixed; right:14px; bottom:14px; width:clamp(140px,21vw,250px); aspect-ratio:4/3; overflow:hidden; border-radius:18px; }
+  #cam canvas { width:100%; height:100%; display:block; }
+  #badge { position:absolute; left:8px; bottom:8px; padding:2px 10px; border-radius:99px; font-size:11px; font-weight:600; letter-spacing:.1em; background:rgba(20,10,35,.65); }
+  #hint { position:fixed; left:50%; bottom:18%; transform:translateX(-50%); padding:9px 20px; white-space:nowrap; pointer-events:none; }
+  @media (max-width:600px) { #speedBox { top:auto; bottom:14px; left:14px; transform:none; min-width:130px; } }
 </style>
 </head>
 <body>
-<canvas id="game"></canvas>
-<video id="video" playsinline muted style="display:none"></video>
+<canvas id="sky"></canvas>
 
-<div id="overlay">
-  <h1 id="title">🍉 Finger Fruit Slicer</h1>
-  <p id="info">Swipe your <b>index finger</b> through falling fruit. Don't touch the 💣 bombs. You have 3 lives.</p>
-  <button id="startBtn">📷 Start Camera</button>
-  <p id="status"></p>
+<div id="hud" class="hidden">
+  <div id="scoreBox" class="glass"><small>Score</small><div id="score">0</div><div id="sub"></div><div id="integrity"><i></i></div></div>
+  <div id="speedBox" class="glass"><small>Speed</small><div id="mode">Cruising</div><div id="meter"><i></i></div></div>
+  <div id="controls"><button id="pauseBtn" title="Pause (P)">❚❚</button><button id="muteBtn" title="Sound">🔊</button></div>
 </div>
+<div id="hint" class="glass hidden"></div>
+<div id="cam" class="glass hidden"><canvas id="preview" width="320" height="240"></canvas><span id="badge">NO HAND</span></div>
+<video id="video" playsinline muted class="hidden"></video>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<div id="menu" class="screen"><div class="card glass">
+  <h1>Sunset Glider</h1>
+  <p>Move your hand to steer. <b>Open hand</b> cruises, <b>fist or pinch</b> glides slowly. Fly through the rings.</p>
+  <div class="row"><button id="zenBtn" class="on">Zen · endless</button><button id="challengeBtn">Challenge · integrity</button></div>
+  <div class="row"><button id="camBtn" class="primary">Start with camera</button><button id="keyBtn">Use keyboard</button></div>
+  <p id="error"></p>
+  <small>Keyboard: arrows or WASD · Space to glide · P to pause</small>
+</div></div>
+
+<div id="loading" class="screen hidden"><div class="card glass">
+  <div class="spinner"></div><h1 style="font-size:22px">Preparing flight</h1>
+  <p id="step"></p><div class="row"><button id="skipBtn">Use keyboard instead</button></div>
+</div></div>
+
+<div id="pause" class="screen hidden"><div class="card glass">
+  <h1 id="pauseTitle">Paused</h1><p id="pauseText"></p>
+  <div class="row"><button id="resumeBtn" class="primary">Resume</button><button id="quitBtn">Main menu</button></div>
+</div></div>
+
 <script>
-const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+'use strict';
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
 const $ = id => document.getElementById(id);
-const canvas = $('game'), ctx = canvas.getContext('2d'), video = $('video');
-const FRUITS = [['🍉','#ff4d6d'],['🍎','#e63946'],['🍊','#ff9f1c'],['🍋','#ffe066'],['🥝','#90be6d'],['🍓','#ff5d8f'],['🍑','#ffb085']];
+const canvas = $('sky'), ctx = canvas.getContext('2d');
+const video = $('video'), pctx = $('preview').getContext('2d');
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);   // frame-rate independent lerp factor
 
-let W = 0, H = 0, hands, cameraReady = false;
-let state = 'idle';                 // idle | playing | over
-let score, lives, items, halves, drops, popups, spawnIn, elapsed, countdown, flash = 0;
-let best = 0;
-try { best = +localStorage.getItem('slicerBest') || 0; } catch (e) {}
+const PZ = 9;            // plane depth
+const FAR = 190;         // spawn depth
+const RING_R = 2.3;
+const SIZE = 0.8;          // airplane scale
+const CRUISE = 32, GLIDE = 11;
 
-let finger = null, prevFinger = null, lastSeen = 0, trail = [], combo = 0, comboUntil = 0;
+// ---------- State ----------
+let W, H, F, limitX, limitY = 4.6;
+let state = 'menu';      // menu | loading | playing | paused | over
+let control = 'keys';    // keys | hand
+let zen = true;
+const plane = { x: 0, y: 0, vx: 0, vy: 0 }, target = { x: 0, y: 0 }, cam = { x: 0, y: 0 };
+let speed = CRUISE, gliding = false, score = 0, rings = 0, streak = 0, integrity = 100, best = 0;
+let hoops = [], sparks = [], trail = [[], []], texts = [], toNext = 0, lastRing = { x: 0, y: 0 }, glow = 0, travelled = 0;
+try { best = +localStorage.getItem('gliderBest') || 0; } catch (e) {}
+
+// ---------- Audio ----------
+let ac, muted = false;
+function initAudio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {} }
+function note(freq, delay, dur, vol) {
+  if (!ac || muted) return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+const chime = perfect => (perfect ? [784, 988, 1175, 1568] : [659, 988, 1319]).forEach((f, i) => note(f, i * 0.07, 0.9, 0.12));
+const thud = () => note(165, 0, 0.5, 0.18);
+
+// ---------- Sky scenery ----------
+function puff(tint, shade) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 34; i++) {
+    const x = rand(100, 412), y = 150 - rand(0, 60) * (1 - Math.abs(x - 256) / 200), r = rand(36, 80);
+    const gr = g.createRadialGradient(x, y - r * 0.3, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${tint},.75)`); gr.addColorStop(0.6, `rgba(${shade},.4)`); gr.addColorStop(1, `rgba(${shade},0)`);
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  }
+  return c;
+}
+const puffs = [puff('255,236,222', '244,165,160'), puff('255,226,205', '214,132,168'), puff('255,245,232', '250,184,150'), puff('230,200,230', '130,100,160')];
+function newCloud(z) {
+  const floor = Math.random() < 0.7;            // most form a cloud sea below, a few drift high
+  const side = Math.random() < 0.5 ? -1 : 1;
+  return { z, x: floor ? rand(-90, 90) : side * rand(16, 75), y: floor ? rand(-19, -12) : rand(6, 30),
+           s: floor ? rand(22, 46) : rand(14, 30), img: puffs[Math.random() * puffs.length | 0] };
+}
+let clouds = Array.from({ length: 55 }, (_, i) => newCloud(12 + i / 55 * FAR));
 
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   W = innerWidth; H = innerHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  F = Math.min(W, H * 1.3) * 0.8;
+  limitX = Math.min(8, 0.7 * W * PZ / F);       // keep the plane on screen
 }
 addEventListener('resize', resize);
 resize();
 
-// Where the video is drawn (fills the screen, keeps aspect ratio)
-function videoRect() {
-  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-  const s = Math.max(W / vw, H / vh);
-  return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s };
+const project = (x, y, z) => ({ x: W / 2 + (x - cam.x) * F / z, y: H * 0.46 - (y - cam.y) * F / z, s: F / z });
+
+// ---------- Airplane mesh (x right, y up, z forward) ----------
+const faces = [];
+const face = (pts, rgb) => faces.push({ pts, rgb });
+(function buildPlane() {
+  const WHITE = [248, 244, 250], CORAL = [255, 112, 105], GLASS = [70, 78, 130];
+  const N = 10;
+  const body = [[-1.75, .03, .08], [-1.25, .14, .02], [-.5, .25, 0], [.35, .28, 0], [1.05, .21, 0], [1.55, .11, 0], [1.85, .01, 0]]; // z, radius, lift
+  const ring = ([z, r, y]) => Array.from({ length: N }, (_, i) => [Math.cos(i / N * TAU) * r, y + Math.sin(i / N * TAU) * r, z]);
+  for (let s = 0; s < body.length - 1; s++) {
+    const a = ring(body[s]), b = ring(body[s + 1]);
+    for (let i = 0; i < N; i++) face([a[i], a[(i + 1) % N], b[(i + 1) % N], b[i]], s === 4 ? CORAL : WHITE);
+  }
+  for (const m of [-1, 1]) {
+    face([[m * .2, -.04, .75], [m * 2.3, .14, -.18], [m * 2.3, .14, -.6], [m * .2, -.04, -.65]], WHITE);   // wing
+    face([[m * 2.3, .14, -.18], [m * 2.55, .5, -.66], [m * 2.3, .14, -.6]], CORAL);                      // winglet
+    face([[m * .1, .06, -1.15], [m * .95, .12, -1.7], [m * .95, .12, -1.88], [m * .1, .06, -1.62]], WHITE); // tailplane
+  }
+  face([[0, .1, -1], [0, .95, -1.75], [0, .95, -1.98], [0, .1, -1.68]], CORAL);                              // fin
+  const nose = [0, .24, 1.08], top = [0, .43, .55], back = [0, .28, .05], l = [-.17, .23, .55], r = [.17, .23, .55];
+  for (const t of [[nose, l, top], [nose, top, r], [top, l, back], [top, back, r]]) face(t, GLASS);
+})();
+
+function orient([x, y, z], roll, pitch, yaw) {
+  let c = Math.cos(roll), s = Math.sin(roll); [x, y] = [x * c + y * s, -x * s + y * c];
+  c = Math.cos(pitch); s = Math.sin(pitch);   [y, z] = [y * c + z * s, -y * s + z * c];
+  c = Math.cos(yaw); s = Math.sin(yaw);       [x, z] = [x * c + z * s, -x * s + z * c];
+  return [x, y, z];
 }
+const attitude = () => ({ roll: clamp(plane.vx * 0.07, -0.65, 0.65), pitch: clamp(plane.vy * 0.055, -0.4, 0.4), yaw: clamp(plane.vx * 0.022, -0.2, 0.2) });
+const toWorld = (v, a) => { const [x, y, z] = orient(v, a.roll, a.pitch, a.yaw); return [plane.x + x * SIZE, plane.y + y * SIZE, PZ + z * SIZE]; };
 
-// ---------- Camera and hand tracking ----------
-async function startCamera() {
-  const btn = $('startBtn'), status = $('status');
-  btn.disabled = true;
-  try {
-    if (!navigator.mediaDevices?.getUserMedia)
-      throw new Error('Camera access needs https://, http://localhost, or a desktop browser that allows local files.');
-    if (typeof Hands === 'undefined')
-      throw new Error('MediaPipe did not load. Check your internet connection and reload.');
+function drawPlane() {
+  const a = attitude(), light = [-0.4, 0.75, -0.5];
+  const list = faces.map(f => {
+    const w = f.pts.map(v => toWorld(v, a));
+    const [p, q, r] = w;
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...n) || 1;
+    // surfaces are lit two-sided, facing the camera
+    const flip = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] > 0 ? -1 : 1;
+    const lit = Math.max(0, flip * (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len);
+    // camera distance sorts the faces back to front
+    const depth = w.reduce((t, k) => t + Math.hypot(k[0] - cam.x, k[1] - cam.y, k[2]), 0) / w.length;
+    return { w, lit, depth, rgb: f.rgb };
+  }).sort((m, n) => n.depth - m.depth);
 
-    status.textContent = 'Allow camera access…';
-    video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
-    });
-    await video.play();
-
-    status.textContent = 'Loading hand tracking (a few seconds)…';
-    hands = new Hands({ locateFile: f => CDN + f });
-    hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
-    hands.onResults(onResults);
-    await hands.initialize();
-    await hands.send({ image: video });   // warm up
-
-    cameraReady = true;
-    status.textContent = '';
-    trackLoop();
-    newGame();
-  } catch (err) {
-    console.error(err);
-    video.srcObject?.getTracks().forEach(t => t.stop());
-    const messages = {
-      NotAllowedError: 'Camera permission was blocked. Allow it in your browser settings, then try again.',
-      NotFoundError: 'No camera was found.',
-      NotReadableError: 'The camera is being used by another app. Close it and try again.'
-    };
-    status.textContent = messages[err.name] || err.message || String(err);
-    btn.disabled = false;
+  for (const f of list) {
+    const k = 0.55 + f.lit * 0.5;
+    const col = `rgb(${Math.min(255, f.rgb[0] * k + 14) | 0},${Math.min(255, f.rgb[1] * k) | 0},${Math.min(255, f.rgb[2] * k + 12) | 0})`;
+    ctx.beginPath();
+    f.w.forEach((v, i) => { const p = project(...v); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+    ctx.closePath(); ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 0.8; ctx.fill(); ctx.stroke();
   }
 }
 
-let lastVideoTime = -1;
-async function trackLoop() {
-  if (video.currentTime !== lastVideoTime && video.readyState >= 2) {
-    lastVideoTime = video.currentTime;
-    try { await hands.send({ image: video }); } catch (e) { console.error(e); }
-  }
-  requestAnimationFrame(trackLoop);
+// ---------- Game ----------
+function reset() {
+  Object.assign(plane, { x: 0, y: 0, vx: 0, vy: 0 }); target.x = target.y = 0;
+  score = rings = streak = 0; integrity = 100; speed = CRUISE;
+  hoops = []; sparks = []; texts = []; trail = [[], []]; toNext = 0; travelled = 0; lastRing = { x: 0, y: 0 };
 }
+
+function startGame(how) {
+  control = how; reset(); state = 'playing'; hand.seen = performance.now(); gliding = false; keys.clear();
+  for (const id of ['menu', 'loading', 'pause']) $(id).classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  $('cam').classList.toggle('hidden', how !== 'hand');
+  $('integrity').classList.toggle('hidden', zen);
+}
+
+function setPaused(p) {
+  if (p && state === 'playing') {
+    state = 'paused';
+    $('pauseTitle').textContent = 'Paused'; $('pauseText').textContent = 'Take a breath. The sky will wait.';
+    $('resumeBtn').textContent = 'Resume'; $('pause').classList.remove('hidden');
+  } else if (!p && state === 'paused') {
+    state = 'playing'; hand.seen = performance.now(); $('pause').classList.add('hidden');
+  }
+}
+
+function gameOver() {
+  state = 'over';
+  $('pauseTitle').textContent = 'Flight over';
+  $('pauseText').textContent = `${score} points · ${rings} rings · best ${best}`;
+  $('resumeBtn').textContent = 'Fly again'; $('pause').classList.remove('hidden');
+}
+
+function spawnRing() {
+  // each ring stays within reach of the previous one
+  const x = clamp(lastRing.x + rand(-4.5, 4.5), -limitX * 0.85, limitX * 0.85);
+  const y = clamp(lastRing.y + rand(-2.8, 2.8), -limitY * 0.8, limitY * 0.8);
+  lastRing = { x, y };
+  hoops.push({ x, y, z: FAR * 0.75, done: false, hit: false });
+}
+
+function passRing(h) {
+  h.done = true;
+  const d = Math.hypot(plane.x - h.x, plane.y - h.y);
+  const p = project(h.x, h.y, PZ);
+  if (d < RING_R) {
+    const perfect = d < RING_R * 0.4;
+    h.hit = true; rings++; streak++; glow = 1;
+    const pts = (perfect ? 150 : 100) + Math.min(streak - 1, 10) * 10;
+    score += pts;
+    if (!zen) integrity = Math.min(100, integrity + (perfect ? 8 : 4));
+    chime(perfect);
+    texts.push({ x: p.x, y: p.y, t: `${perfect ? 'Perfect  ' : ''}+${pts}`, life: 1.3 });
+    for (let i = 0; i < 36; i++) {
+      const a = i / 36 * TAU;
+      sparks.push({ x: p.x + Math.cos(a) * RING_R * p.s, y: p.y + Math.sin(a) * RING_R * p.s,
+                    vx: Math.cos(a) * rand(40, 190), vy: Math.sin(a) * rand(40, 190), life: rand(0.5, 1) });
+    }
+  } else {
+    streak = 0; thud();
+    texts.push({ x: p.x, y: p.y, t: 'Missed', life: 1 });
+    if (!zen) integrity = Math.max(0, integrity - 20);
+  }
+  if (score > best) { best = score; try { localStorage.setItem('gliderBest', best); } catch (e) {} }
+  if (!zen && integrity <= 0) gameOver();
+}
+
+// ---------- Input ----------
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyP' || e.code === 'Escape') setPaused(state === 'playing');
+  keys.add(e.code);
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
+
+const hand = { x: 0, y: 0, closed: false, seen: 0, visible: false };
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
 
 function onResults(res) {
-  const lm = res.multiHandLandmarks?.[0];
-  if (!lm) { finger = prevFinger = null; return; }
-  const r = videoRect(), tip = lm[8];             // 8 = index fingertip
-  const raw = { x: r.x + (1 - tip.x) * r.w, y: r.y + tip.y * r.h };  // mirrored
-  const now = performance.now();
-  // light smoothing to reduce jitter without adding much lag
-  const p = finger ? { x: finger.x + (raw.x - finger.x) * 0.7, y: finger.y + (raw.y - finger.y) * 0.7 } : raw;
-  p.t = now;
-  prevFinger = finger;
-  finger = p;
-  lastSeen = now;
-  trail.push(p);
-  if (prevFinger) checkHits(prevFinger, p);
+  const lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
+  const w = 320, h = 240;
+  pctx.save(); pctx.translate(w, 0); pctx.scale(-1, 1);       // mirrored preview
+  if (res.image) pctx.drawImage(res.image, 0, 0, w, h); else pctx.clearRect(0, 0, w, h);
+  if (lm) {
+    pctx.strokeStyle = 'rgba(255,255,255,.85)'; pctx.lineWidth = 2; pctx.beginPath();
+    for (const [a, b] of BONES) { pctx.moveTo(lm[a].x * w, lm[a].y * h); pctx.lineTo(lm[b].x * w, lm[b].y * h); }
+    pctx.stroke(); pctx.fillStyle = '#ffd59e';
+    for (const p of lm) { pctx.beginPath(); pctx.arc(p.x * w, p.y * h, 3.5, 0, TAU); pctx.fill(); }
+  }
+  pctx.restore();
+
+  hand.visible = !!lm;
+  if (!lm) { $('badge').textContent = 'NO HAND'; return; }
+  hand.seen = performance.now();
+  // the palm centre stays put when the fingers close, so a fist doesn't steer the plane
+  const palm = [0, 5, 9, 13, 17].reduce((s, i) => ({ x: s.x + lm[i].x / 5, y: s.y + lm[i].y / 5 }), { x: 0, y: 0 });
+  hand.x = clamp((0.5 - palm.x) / 0.28, -1, 1);               // mirrored
+  hand.y = clamp((0.55 - palm.y) / 0.25, -1, 1);
+  // correct for the 4:3 frame before measuring distances
+  const dist = (a, b) => Math.hypot((lm[a].x - lm[b].x) * 4, (lm[a].y - lm[b].y) * 3);
+  const open = [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([tip, pip]) => dist(tip, 0) > dist(pip, 0) * 1.15).length;
+  const pinch = dist(4, 8) < dist(0, 9) * 0.3;
+  if (open <= 1 || pinch) hand.closed = true;                 // in between keeps the last state
+  else if (open >= 3) hand.closed = false;
+  $('badge').textContent = hand.closed ? '✊ CLOSED' : '✋ OPEN';
 }
 
-// ---------- Game logic ----------
-function newGame() {
-  score = 0; lives = 3; items = []; halves = []; drops = []; popups = [];
-  spawnIn = 0; elapsed = 0; countdown = 3; combo = 0;
-  state = 'playing';
-  $('overlay').classList.add('hidden');
-}
-
-function endGame() {
-  state = 'over';
-  if (score > best) { best = score; try { localStorage.setItem('slicerBest', best); } catch (e) {} }
-  $('title').textContent = 'Game Over';
-  $('info').textContent = `Score: ${score}  •  Best: ${best}`;
-  $('startBtn').textContent = '🔁 Play Again';
-  $('startBtn').disabled = true;
-  setTimeout(() => $('startBtn').disabled = false, 800);
-  $('overlay').classList.remove('hidden');
-}
-
-function spawn() {
-  const r = Math.max(30, Math.min(W, H) * 0.065);
-  const bomb = elapsed > 4 && Math.random() < Math.min(0.12 + elapsed * 0.002, 0.25);
-  const [emoji, color] = bomb ? ['💣', '#888'] : FRUITS[Math.random() * FRUITS.length | 0];
-  const x = r + Math.random() * (W - 2 * r);
-  items.push({
-    x, y: -r, r, emoji, color, bomb,
-    vx: (W / 2 - x) * 0.12 * Math.random(),
-    vy: H * (0.18 + Math.random() * 0.1 + Math.min(elapsed * 0.003, 0.25)),
-    a: 0, spin: (Math.random() - 0.5) * 3
+// ---------- Camera ----------
+let attempt = 0, stream = null, hands = null;
+function loadScript(src) {
+  return new Promise((ok, fail) => {
+    if (window.Hands) return ok();
+    const s = document.createElement('script');
+    s.src = src; s.crossOrigin = 'anonymous'; s.onload = ok;
+    s.onerror = () => { s.remove(); fail(new Error('Could not download MediaPipe. Check your internet connection.')); };
+    document.head.appendChild(s);
   });
 }
+const within = (promise, ms) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('Hand tracking took too long to load.')), ms))]);
 
-// Shortest distance from point c to the segment a-b
-function segDist(a, b, c) {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(a.x + dx * t - c.x, a.y + dy * t - c.y);
+function stopCamera() {
+  attempt++;                                   // cancels any start-up or tracking loop
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  if (hands) { Promise.resolve(hands.close()).catch(() => {}); hands = null; }
 }
 
-function checkHits(a, b) {
-  if (state !== 'playing' || countdown > 0) return;
-  const dt = (b.t - a.t) / 1000;
-  const speed = Math.hypot(b.x - a.x, b.y - a.y) / (dt || 1);
-  const angle = Math.atan2(b.y - a.y, b.x - a.x);
-  for (let i = items.length - 1; i >= 0; i--) {
-    const f = items[i];
-    if (segDist(a, b, f) > f.r * (f.bomb ? 0.75 : 1.05)) continue;
-    if (f.bomb) {                       // any touch sets off a bomb
-      items.splice(i, 1);
-      burst(f, '#ffae00', 45);
-      flash = 1; lives--; combo = 0;
-      popups.push({ x: f.x, y: f.y, text: 'BOOM!', life: 1 });
-      if (lives <= 0) return endGame();
-    } else if (speed > Math.min(W, H) * 0.35) {   // must swipe, not just hover
-      items.splice(i, 1);
-      const now = performance.now();
-      combo = now < comboUntil ? combo + 1 : 1;
-      comboUntil = now + 450;
-      const pts = combo > 1 ? combo : 1;
-      score += pts;
-      popups.push({ x: f.x, y: f.y, text: combo > 1 ? `Combo x${combo}  +${pts}` : '+1', life: 1 });
-      burst(f, f.color, 18);
-      for (const side of [-1, 1]) halves.push({
-        ...f, side, cut: angle,
-        vx: f.vx - Math.sin(angle) * side * 140,
-        vy: Math.cos(angle) * side * 140 - 100,
-        spin: side * 3, a: 0
-      });
-    }
+async function startCamera() {
+  initAudio(); stopCamera();
+  const id = attempt;
+  state = 'loading'; $('menu').classList.add('hidden'); $('loading').classList.remove('hidden'); $('error').textContent = '';
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error('This page cannot access a camera here (it needs https, localhost or a desktop browser).');
+    $('step').textContent = 'Waiting for camera permission…';
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+    if (id !== attempt) return s.getTracks().forEach(t => t.stop());
+    stream = s; video.srcObject = s; await video.play();
+    $('step').textContent = 'Loading the hand-tracking model…';
+    await within(loadScript(MP + 'hands.js'), 20000);
+    if (id !== attempt) return;
+    const model = new window.Hands({ locateFile: f => MP + f });
+    model.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+    model.onResults(r => { if (id === attempt) onResults(r); });
+    await within(model.initialize(), 30000);
+    await within(model.send({ image: video }), 30000);
+    if (id !== attempt) return model.close();
+    hands = model;
+    startGame('hand');
+    let last = -1;
+    const track = async () => {
+      if (id !== attempt) return;
+      if (video.currentTime !== last) {
+        last = video.currentTime;
+        try { await model.send({ image: video }); } catch (e) { console.warn(e); }
+      }
+      requestAnimationFrame(track);
+    };
+    track();
+  } catch (err) {
+    if (id !== attempt) return;
+    console.warn(err);
+    stopCamera(); showMenu();
+    const why = { NotAllowedError: 'Camera permission was not granted.', NotFoundError: 'No camera was found.', NotReadableError: 'Another app is using the camera.' };
+    $('error').textContent = (why[err.name] || err.message) + ' You can still fly with the keyboard.';
   }
 }
 
-function burst(f, color, n) {
-  for (let i = 0; i < n; i++) {
-    const ang = Math.random() * Math.PI * 2, v = 80 + Math.random() * 320;
-    drops.push({ x: f.x, y: f.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, r: 2 + Math.random() * 5, color, life: 1 });
-  }
+function showMenu() {
+  state = 'menu';
+  for (const id of ['loading', 'pause', 'hud', 'cam', 'hint']) $(id).classList.add('hidden');
+  $('menu').classList.remove('hidden');
 }
 
+$('camBtn').onclick = startCamera;
+$('keyBtn').onclick = () => { initAudio(); stopCamera(); startGame('keys'); };
+$('skipBtn').onclick = $('keyBtn').onclick;
+$('pauseBtn').onclick = e => { e.currentTarget.blur(); setPaused(state === 'playing'); };
+$('muteBtn').onclick = e => { muted = !muted; e.currentTarget.textContent = muted ? '🔇' : '🔊'; e.currentTarget.blur(); };
+$('resumeBtn').onclick = e => { e.currentTarget.blur(); state === 'over' ? startGame(control) : setPaused(false); };
+$('quitBtn').onclick = () => { stopCamera(); showMenu(); };
+for (const [id, value] of [['zenBtn', true], ['challengeBtn', false]]) $(id).onclick = () => {
+  zen = value; $('zenBtn').classList.toggle('on', zen); $('challengeBtn').classList.toggle('on', !zen);
+};
+
+// ---------- Update ----------
 function update(dt, now) {
-  const handVisible = now - lastSeen < 500;
-  if (state === 'playing' && handVisible) {       // pauses when your hand is gone
-    if (countdown > 0) countdown -= dt;
-    else {
-      elapsed += dt;
-      if ((spawnIn -= dt) <= 0) {
-        spawn();
-        spawnIn = Math.max(0.5, 1.3 - elapsed * 0.012) * (0.7 + Math.random() * 0.6);
-      }
-      for (let i = items.length - 1; i >= 0; i--) {
-        const f = items[i];
-        f.x += f.vx * dt; f.y += f.vy * dt; f.vy += H * 0.05 * dt; f.a += f.spin * dt;
-        if (f.y - f.r > H) {
-          items.splice(i, 1);
-          if (!f.bomb && --lives <= 0) { endGame(); break; }
-        }
-      }
+  const lost = state === 'playing' && control === 'hand' && now - hand.seen > 800;
+  let hint = lost ? '✋ Show your hand to continue' : '';
+  if (state === 'playing' && !lost && rings === 0 && travelled < 90)
+    hint = control === 'hand' ? 'Open hand to cruise · fist to glide' : 'Arrows to steer · Space to glide';
+  $('hint').textContent = hint; $('hint').classList.toggle('hidden', !hint);
+  if (state === 'paused' || state === 'over' || lost) return;
+
+  if (state === 'playing') {
+    if (control === 'hand') {
+      target.x = hand.x * limitX; target.y = hand.y * limitY; gliding = hand.closed;
+    } else {
+      const dx = (keys.has('ArrowRight') || keys.has('KeyD')) - (keys.has('ArrowLeft') || keys.has('KeyA'));
+      const dy = (keys.has('ArrowUp') || keys.has('KeyW')) - (keys.has('ArrowDown') || keys.has('KeyS'));
+      target.x = clamp(target.x + dx * 11 * dt, -limitX, limitX);
+      target.y = clamp(target.y + dy * 8 * dt, -limitY, limitY);
+      gliding = keys.has('Space');
     }
+  } else {                                    // gentle demo flight behind the menu
+    target.x = Math.sin(now / 2300) * 2.5; target.y = Math.sin(now / 1700) * 1.2 - 1; gliding = false;
   }
-  for (const p of [...halves, ...drops]) {
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt;
-    if (p.spin) p.a += p.spin * dt;
+
+  speed = lerp(speed, gliding ? GLIDE : CRUISE, ease(2.5, dt));
+  const ox = plane.x, oy = plane.y;
+  plane.x = lerp(plane.x, target.x, ease(4, dt));
+  plane.y = lerp(plane.y, target.y, ease(4, dt));
+  plane.vx = lerp(plane.vx, (plane.x - ox) / dt, ease(8, dt));
+  plane.vy = lerp(plane.vy, (plane.y - oy) / dt, ease(8, dt));
+  cam.x = lerp(cam.x, plane.x * 0.5, ease(5, dt));
+  cam.y = lerp(cam.y, plane.y * 0.5 + 2.5, ease(5, dt));
+
+  const dz = speed * dt;
+  travelled += dz;
+  clouds.forEach((c, i) => { c.z -= dz; if (c.z < 8) clouds[i] = newCloud(c.z + FAR); });
+
+  // wingtip contrails stream back towards the camera
+  const a = attitude();
+  [-1, 1].forEach((m, i) => {
+    const [x, y, z] = toWorld([m * 2.4, .2, -.5], a);
+    for (const p of trail[i]) p.z -= dz * 0.35;
+    trail[i].push({ x, y, z });
+    trail[i] = trail[i].filter(p => p.z > 3).slice(-70);
+  });
+
+  if (state === 'playing') {
+    if ((toNext -= dz) <= 0) { spawnRing(); toNext = 48; }
+    for (const h of hoops) {
+      h.z -= dz;
+      if (!h.done && h.z <= PZ) passRing(h);
+    }
+    hoops = hoops.filter(h => h.z > 4);
   }
-  halves = (halves || []).filter(h => h.y < H + 100);
-  for (const d of drops || []) d.life -= dt * 1.4;
-  for (const p of popups || []) { p.life -= dt; p.y -= 50 * dt; }
-  drops = (drops || []).filter(d => d.life > 0);
-  popups = (popups || []).filter(p => p.life > 0);
-  trail = trail.filter(p => now - p.t < 180);
-  flash = Math.max(0, flash - dt * 2.5);
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 40 * dt; s.life -= dt; }
+  for (const t of texts) { t.y -= 45 * dt; t.life -= dt; }
+  sparks = sparks.filter(s => s.life > 0); texts = texts.filter(t => t.life > 0);
+  glow = Math.max(0, glow - dt * 1.8);
 }
 
-// ---------- Drawing ----------
-function emoji(e, r) {
-  ctx.fillStyle = '#fff';
-  ctx.font = `${r * 1.8}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(e, 0, r * 0.1);
+// ---------- Draw ----------
+function drawSky(now) {
+  const hz = H * 0.46 + cam.y * 9;
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  const at = y => clamp(y / H, 0, 1);
+  sky.addColorStop(0, '#2d2a66'); sky.addColorStop(at(hz * 0.5), '#75508c'); sky.addColorStop(at(hz * 0.82), '#e57f8c');
+  sky.addColorStop(at(hz), '#ffd29c'); sky.addColorStop(at(hz + H * 0.14), '#d9849a'); sky.addColorStop(1, '#514078');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+  const sx = W * 0.62 - cam.x * 5, r = Math.min(W, H) * 0.09;
+  const halo = ctx.createRadialGradient(sx, hz - r * 0.5, r * 0.6, sx, hz - r * 0.5, r * 5);
+  halo.addColorStop(0, 'rgba(255,236,190,.85)'); halo.addColorStop(1, 'rgba(255,170,130,0)');
+  ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff1d0'; ctx.beginPath(); ctx.arc(sx, hz - r * 0.5, r, 0, TAU); ctx.fill();
+
+  // two parallax mountain ridges
+  [['rgba(160,96,145,.55)', 0.11, 8], ['rgba(105,70,130,.7)', 0.075, 18]].forEach(([color, height, par], k) => {
+    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W + 12; x += 12) {
+      const u = (x + cam.x * par) * 0.008 + k * 9;
+      ctx.lineTo(x, hz + k * 14 - Math.abs(Math.sin(u) * 0.6 + Math.sin(u * 2.3) * 0.3 + Math.sin(u * 5.1) * 0.1) * H * height);
+    }
+    ctx.lineTo(W, H); ctx.fill();
+  });
+  const haze = ctx.createLinearGradient(0, hz - 30, 0, hz + H * 0.3);
+  haze.addColorStop(0, 'rgba(255,205,165,0)'); haze.addColorStop(0.3, 'rgba(255,190,165,.55)'); haze.addColorStop(1, 'rgba(120,80,140,0)');
+  ctx.fillStyle = haze; ctx.fillRect(0, hz - 30, W, H * 0.3 + 30);
 }
 
-function label(text, x, y, size, color = '#fff', align = 'center') {
-  ctx.font = `800 ${size}px system-ui,sans-serif`;
-  ctx.textAlign = align; ctx.textBaseline = 'middle';
-  ctx.lineWidth = size / 6; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineJoin = 'round';
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = color; ctx.fillText(text, x, y);
+function drawCloud(c) {
+  const p = project(c.x, c.y, c.z), w = c.s * p.s;
+  ctx.globalAlpha = clamp((FAR - c.z) / 60, 0, 1) * clamp((c.z - 8) / 14, 0, 1) * 0.9;
+  ctx.drawImage(c.img, p.x - w / 2, p.y - w / 4, w, w / 2);
+  ctx.globalAlpha = 1;
+}
+
+function drawRing(h, next, now) {
+  if (h.z < 4) return;
+  const p = project(h.x, h.y, h.z), r = RING_R * p.s;
+  const rgb = h.hit ? '180,255,225' : h.done ? '190,170,210' : next ? '255,226,150' : '255,245,235';
+  ctx.save();
+  ctx.globalAlpha = clamp((FAR * 0.75 - h.z) / 30, 0, 1) * clamp((h.z - 4) / 5, 0, 1);
+  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU);
+  for (const [width, alpha] of [[0.7, .1], [0.36, .25], [0.17, .95]]) {
+    ctx.lineWidth = Math.max(1, width * p.s); ctx.strokeStyle = `rgba(${rgb},${alpha})`; ctx.stroke();
+  }
+  ctx.lineWidth = Math.max(1, 0.05 * p.s); ctx.strokeStyle = '#fff'; ctx.stroke();
+  if (next) {
+    ctx.setLineDash([r * 0.08, r * 0.18]); ctx.lineDashOffset = -now / 40;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.78, 0, TAU); ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function draw(now) {
-  ctx.clearRect(0, 0, W, H);
-  if (cameraReady) {
-    const r = videoRect();
-    ctx.save();
-    ctx.translate(W, 0); ctx.scale(-1, 1);          // mirror the feed
-    ctx.drawImage(video, W - r.x - r.w, r.y, r.w, r.h);
-    ctx.restore();
-    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(0, 0, W, H);
-  }
-  if (state === 'idle') return;
+  drawSky(now);
+  const next = hoops.find(h => !h.done);
+  // everything beyond the plane, farthest first
+  const scenery = [...clouds.map(c => ({ z: c.z, c })), ...hoops.map(h => ({ z: h.z, h }))].sort((a, b) => b.z - a.z);
+  const paint = o => o.c ? drawCloud(o.c) : drawRing(o.h, o.h === next, now);
+  scenery.filter(o => o.z >= PZ).forEach(paint);
 
-  for (const f of items) {
-    ctx.save(); ctx.translate(f.x, f.y);
-    if (f.bomb) { ctx.fillStyle = 'rgba(255,0,0,.35)'; ctx.beginPath(); ctx.arc(0, 0, f.r * 1.15, 0, 7); ctx.fill(); }
-    ctx.rotate(f.a); emoji(f.emoji, f.r); ctx.restore();
-  }
-  for (const h of halves) {
-    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.cut + h.a);
-    ctx.beginPath(); ctx.rect(-h.r * 2, h.side < 0 ? -h.r * 2 : 0, h.r * 4, h.r * 2); ctx.clip();
-    ctx.rotate(-h.cut); emoji(h.emoji, h.r); ctx.restore();
-  }
-  for (const d of drops) {
-    ctx.globalAlpha = Math.max(0, d.life); ctx.fillStyle = d.color;
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
+  // soft shadow on the cloud sea
+  const sh = project(plane.x, -9, PZ + 3);
+  ctx.save(); ctx.translate(sh.x, sh.y); ctx.scale(2.4 * sh.s, 0.55 * sh.s);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  g.addColorStop(0, 'rgba(50,20,70,.32)'); g.addColorStop(1, 'rgba(50,20,70,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore();
 
-  // blade trail and fingertip
+  // where the next ring is, at the plane's own depth: line the plane up with this
+  if (next && state !== 'menu') {
+    const m = project(next.x, next.y, PZ);
+    ctx.strokeStyle = 'rgba(255,240,200,.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(m.x, m.y, 9, 0, TAU);
+    for (let i = 0; i < 4; i++) { const a = i * TAU / 4; ctx.moveTo(m.x + Math.cos(a) * 13, m.y + Math.sin(a) * 13); ctx.lineTo(m.x + Math.cos(a) * 21, m.y + Math.sin(a) * 21); }
+    ctx.stroke();
+  }
+
   ctx.lineCap = 'round';
-  for (let i = 1; i < trail.length; i++) {
-    ctx.strokeStyle = `rgba(150,240,255,${i / trail.length})`;
-    ctx.lineWidth = 2 + 12 * i / trail.length;
-    ctx.beginPath(); ctx.moveTo(trail[i - 1].x, trail[i - 1].y); ctx.lineTo(trail[i].x, trail[i].y); ctx.stroke();
+  for (const line of trail) for (let i = 1; i < line.length; i++) {
+    const a = project(line[i - 1].x, line[i - 1].y, line[i - 1].z), b = project(line[i].x, line[i].y, line[i].z);
+    ctx.strokeStyle = `rgba(255,248,240,${i / line.length * 0.55})`;
+    ctx.lineWidth = Math.min(7, 0.06 * b.s);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
-  if (finger) {
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(finger.x, finger.y, 10, 0, 7); ctx.fill(); ctx.stroke();
-  }
+  drawPlane();
+  scenery.filter(o => o.z < PZ).forEach(paint);
 
-  for (const p of popups) label(p.text, p.x, p.y, 28, '#ffe066');
-  label(`Score ${score}`, 16, 32, 28, '#fff', 'left');
-  label('❤️'.repeat(Math.max(lives, 0)), W - 16, 32, 26, '#ff4d6d', 'right');
-  label(`Best ${best}`, 16, 66, 18, '#ccc', 'left');
-
-  if (state === 'playing') {
-    if (now - lastSeen >= 500) label('✋ Show your hand to the camera', W / 2, H / 2, Math.min(28, W / 18));
-    else if (countdown > 0) label(Math.ceil(countdown), W / 2, H / 2, 96);
+  // speed streaks while cruising
+  const rush = clamp((speed - GLIDE) / (CRUISE - GLIDE), 0, 1);
+  ctx.strokeStyle = `rgba(255,255,255,${rush * 0.22})`; ctx.lineWidth = 1;
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.4, k = (now * 0.0007 + i * 0.137) % 1, R = Math.hypot(W, H) / 2;
+    const d0 = R * (0.4 + k * 0.6), d1 = d0 + 20 + k * 60;
+    ctx.beginPath(); ctx.moveTo(W / 2 + Math.cos(a) * d0, H / 2 + Math.sin(a) * d0); ctx.lineTo(W / 2 + Math.cos(a) * d1, H / 2 + Math.sin(a) * d1); ctx.stroke();
   }
-  if (flash > 0) { ctx.fillStyle = `rgba(255,60,0,${flash * 0.5})`; ctx.fillRect(0, 0, W, H); }
+  for (const s of sparks) {
+    ctx.fillStyle = `rgba(255,240,190,${clamp(s.life, 0, 1)})`; ctx.beginPath(); ctx.arc(s.x, s.y, 2.5, 0, TAU); ctx.fill();
+  }
+  ctx.textAlign = 'center'; ctx.font = '300 28px "Segoe UI",system-ui,sans-serif';
+  for (const t of texts) {
+    ctx.fillStyle = `rgba(255,255,255,${clamp(t.life, 0, 1)})`; ctx.shadowColor = 'rgba(70,20,80,.8)'; ctx.shadowBlur = 10;
+    ctx.fillText(t.t, clamp(t.x, 90, W - 90), t.y); ctx.shadowBlur = 0;
+  }
+  if (glow > 0) { ctx.fillStyle = `rgba(255,235,190,${glow * 0.18})`; ctx.fillRect(0, 0, W, H); }
+
+  $('score').textContent = score;
+  $('sub').textContent = `${rings} rings · ×${streak} streak · best ${best}`;
+  $('mode').textContent = gliding ? 'Gliding' : 'Cruising';
+  $('meter').firstElementChild.style.width = speed / CRUISE * 100 + '%';
+  $('integrity').firstElementChild.style.width = integrity + '%';
 }
 
-let last = performance.now();
+let lastTime = performance.now();
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
-  if (state !== 'idle') update(dt, now);
+  const dt = clamp((now - lastTime) / 1000, 0.001, 0.05);
+  lastTime = now;
+  update(dt, now);
   draw(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-
-$('startBtn').addEventListener('click', () => cameraReady ? newGame() : startCamera());
 </script>
 </body>
 </html>
